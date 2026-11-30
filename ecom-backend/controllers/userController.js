@@ -8,14 +8,21 @@ const bcrypt = require("bcryptjs");
 const { parsePaging, escapeRegex } = require("../utils/pagination");
 
 // 🔹 Admin: all users (paged when ?page= is given; ?q= searches, ?gender= filters)
+/** Mongo filter for the admin customer list (?q=, ?gender=); shared with the CSV export */
+const buildUserFilter = (query) => {
+  const filter = {};
+  if (query.q) {
+    const pattern = new RegExp(escapeRegex(String(query.q).trim()), "i");
+    filter.$or = [{ fullName: pattern }, { email: pattern }, { mobile: pattern }];
+  }
+  if (query.gender) filter.gender = query.gender;
+  return filter;
+};
+exports.buildUserFilter = buildUserFilter;
+
 exports.getUsers = async (req, res) => {
   try {
-    const filter = {};
-    if (req.query.q) {
-      const pattern = new RegExp(escapeRegex(String(req.query.q).trim()), "i");
-      filter.$or = [{ fullName: pattern }, { email: pattern }, { mobile: pattern }];
-    }
-    if (req.query.gender) filter.gender = req.query.gender;
+    const filter = buildUserFilter(req.query);
 
     const query = () => User.find(filter).select("-password").sort({ createdAt: -1 });
     const paging = parsePaging(req.query, { defaultLimit: 10 });
@@ -29,6 +36,16 @@ exports.getUsers = async (req, res) => {
 };
 
 // 🔹 Self or admin
+// The logged-in shopper's own profile (no need to decode the token in the browser)
+exports.getMe = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).select("-password");
+    res.json(user);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 exports.getUserById = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: "User not found" });

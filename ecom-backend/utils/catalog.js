@@ -1,5 +1,10 @@
 const SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
 const LOW_STOCK_THRESHOLD = 10;
+// A single size counts as running low at or below this (admin alerts); override with LOW_STOCK_SIZE_THRESHOLD
+const sizeLowStockThreshold = () => {
+  const n = Number.parseInt(process.env.LOW_STOCK_SIZE_THRESHOLD, 10);
+  return Number.isFinite(n) && n >= 0 ? n : 5;
+};
 
 /** Products created before stock tracking have no `stock`; their status stays manual */
 const isStockTracked = (product) =>
@@ -33,6 +38,7 @@ const calculateDiscountAndMRP = (price) => {
 module.exports = {
   SIZES,
   LOW_STOCK_THRESHOLD,
+  sizeLowStockThreshold,
   isStockTracked,
   totalStock,
   deriveInventoryStatus,

@@ -33,6 +33,8 @@ exports.getCart = async (req, res) => {
       obj.inventoryStatus = product.inventoryStatus;
       obj.image = product.image;
       obj.maxQuantity = availableFor(product, item.size);
+      // Per-size stock lets the bag offer a size switch (only for products that track stock)
+      if (isStockTracked(product)) obj.stock = SIZES.reduce((m, s) => ({ ...m, [s]: Number(product.stock?.[s]) || 0 }), {});
       result.push(obj);
     }
     res.json(result);
@@ -97,15 +99,48 @@ exports.addToCart = async (req, res) => {
   }
 };
 
-// Update quantity / selection of one of the user's own cart items
+// Update size / quantity / selection of one of the user's own cart items
 exports.updateCartItem = async (req, res) => {
   try {
-    const { quantity, isSelected } = req.body;
+    const { quantity, isSelected, size } = req.body;
     const cartItemId = req.params.id;
 
     if (!mongoose.Types.ObjectId.isValid(cartItemId)) return res.status(400).json({ message: "Invalid Cart Item ID" });
-    const cartItem = await Cart.findOne({ _id: cartItemId, userId: req.user._id });
+    let cartItem = await Cart.findOne({ _id: cartItemId, userId: req.user._id });
     if (!cartItem) return res.status(404).json({ message: "Item not found" });
+
+    // Change size: the new size needs stock for the whole quantity. If the bag already holds this product in
+    // that size, the two lines merge (quantities add up, capped at what is in stock).
+    if (size !== undefined && String(size) !== String(cartItem.size ?? "")) {
+      const newSize = String(size);
+      if (!SIZES.includes(newSize)) return res.status(400).json({ message: "Invalid size" });
+      const product = await Product.findById(cartItem.productId);
+      if (!product) return res.status(404).json({ message: "Product not found" });
+      if (!isStockTracked(product)) return res.status(400).json({ message: "This product has no sizes to choose from" });
+      const available = availableFor(product, newSize);
+      if (available === 0) return res.status(409).json({ message: `${product.name} (${newSize}) is out of stock` });
+
+      const existing = await Cart.findOne({ userId: req.user._id, productId: cartItem.productId, size: newSize, _id: { $ne: cartItem._id } });
+      let target = cartItem;
+      let nextQty = cartItem.quantity;
+      if (existing) {
+        nextQty = Math.min(existing.quantity + cartItem.quantity, available);
+        target = existing;
+        target.isSelected = existing.isSelected || cartItem.isSelected;
+      } else if (cartItem.quantity > available) {
+        return res.status(409).json({ message: `Only ${available} available in size ${newSize}` });
+      }
+      target.size = newSize;
+      target.quantity = nextQty;
+      target.basePrice = product.price;
+      target.baseMRP = product.mrp;
+      target.price = product.price * nextQty;
+      target.mrp = product.mrp * nextQty;
+      await target.save();
+      if (existing) await Cart.deleteOne({ _id: cartItem._id });
+      cartItem = target;
+      if (quantity === undefined && isSelected === undefined) return res.json(cartItem);
+    }
 
     if (quantity !== undefined) {
       if (!Number.isInteger(quantity) || quantity < 1) {

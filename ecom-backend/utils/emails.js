@@ -78,3 +78,40 @@ exports.passwordReset = (user, token) => {
     ),
   });
 };
+
+exports.backInStock = (email, product, size) => {
+  const link = `${CLIENT_URL()}/product-detail/${product._id}`;
+  const what = size ? `${product.name} in size ${size}` : product.name;
+  return sendMail({
+    to: email,
+    subject: `Back in stock: ${what}`,
+    text: `Good news: ${what} is back in stock. Get it before it sells out again: ${link}`,
+    html: layout(
+      "It's back in stock",
+      `<p><b>${esc(what)}</b> is available again. Popular sizes go fast.</p>
+       <p><a href="${link}" style="display:inline-block;background:#992603;color:#fff;padding:10px 18px;text-decoration:none">Shop now</a></p>`
+    ),
+  });
+};
+
+exports.abandonedCart = (user, lines) => {
+  const link = `${CLIENT_URL()}/cart`;
+  const total = lines.reduce((sum, l) => sum + l.price, 0);
+  const rows = lines
+    .slice(0, 5)
+    .map((l) => `<tr><td style="padding:6px 0">${esc(l.name)}${l.size ? ` (${esc(l.size)})` : ""} × ${l.quantity}</td><td style="text-align:right">${inr(l.price)}</td></tr>`)
+    .join("");
+  const more = lines.length > 5 ? `<p style="color:#666">…and ${lines.length - 5} more</p>` : "";
+  return sendMail({
+    to: user.email,
+    subject: "You left something in your bag",
+    text: `Hi ${user.fullName}, your bag is waiting: ${lines.length} item(s), ${inr(total)}. Finish checking out: ${link}`,
+    html: layout(
+      "Your bag is waiting",
+      `<p>Hi ${esc(user.fullName)}, you left these in your bag. Popular sizes go fast.</p>
+       <table style="width:100%;border-collapse:collapse">${rows}</table>${more}
+       <p><b>Bag total: ${inr(total)}</b></p>
+       <p><a href="${link}" style="display:inline-block;background:#992603;color:#fff;padding:10px 18px;text-decoration:none">Back to your bag</a></p>`
+    ),
+  });
+};

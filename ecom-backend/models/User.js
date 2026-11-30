@@ -15,6 +15,8 @@ const UserSchema = new mongoose.Schema({
   resetPasswordExpires: { type: Date, select: false },
   // Tokens issued before this are rejected (set when the password changes)
   passwordChangedAt: { type: Date },
+  // Newest bag change we've already sent an abandoned-bag reminder for (one reminder per bag state)
+  cartReminderSentFor: { type: Date },
 }, { timestamps: true });
 
 module.exports = mongoose.model('User', UserSchema);

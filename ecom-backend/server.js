@@ -12,6 +12,8 @@ if (!process.env.JWT_SECRET) {
 
 connectDB();
 
+require("./utils/abandonedCarts").startAbandonedCartJob();
+
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () =>
   console.log(`Server running on port ${PORT} 🚀`)

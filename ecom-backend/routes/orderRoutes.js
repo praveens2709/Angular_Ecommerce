@@ -3,8 +3,11 @@ const router = express.Router();
 const { requireUser, requireAdmin } = require("../middleware/authMiddleware");
 const orderController = require('../controllers/orderController');
 
+const exportController = require('../controllers/exportController');
+
 // Admin
 router.get('/', requireAdmin, orderController.getAllOrders);
+router.get('/export.csv', requireAdmin, exportController.exportOrders);
 router.put('/:id', requireAdmin, orderController.updateOrderStatus);
 router.delete('/:id', requireAdmin, orderController.deleteOrder);
 

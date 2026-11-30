@@ -8,6 +8,8 @@
  */
 require("dotenv").config();
 const mongoose = require("mongoose");
+const Product = require("../models/Products");
+const Category = require("../models/Category");
 
 const dryRun = process.argv.includes("--dry-run");
 
@@ -36,6 +38,14 @@ const run = async () => {
         { $set: { statusHistory: history, ...(order.status === "Delivered" ? { deliveredAt: at } : {}) } }
       );
     }
+  }
+
+  // URL slugs for the Next.js storefront (existing slugs are never changed)
+  for (const [label, Model] of [["products", Product], ["categories", Category]]) {
+    const missing = await Model.find({ slug: { $exists: false } });
+    console.log(`${label} without a slug: ${missing.length}`);
+    if (dryRun) continue;
+    for (const doc of missing) await doc.save(); // the pre-save hook assigns the slug
   }
 
   console.log(dryRun ? "Dry run: nothing changed." : "Migration complete.");

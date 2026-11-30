@@ -8,6 +8,7 @@ const Coupon = require('../models/Coupon');
 const { decodeToken, loadUser } = require('../middleware/authMiddleware');
 const { couponRuleError } = require('../utils/couponRules');
 const Admin = require('../models/Admin');
+const User = require('../models/User');
 const { SIZES, isStockTracked, deriveInventoryStatus } = require('../utils/catalog');
 const { parsePaging, escapeRegex } = require('../utils/pagination');
 const emails = require('../utils/emails');
@@ -138,16 +139,26 @@ const canViewOrder = async (req, order) => {
 
 // ---------- Handlers ----------
 
+/** Mongo filter for the admin order list (?status=, ?q=); shared with the CSV export */
+const buildOrderFilter = async (query) => {
+  const filter = {};
+  if (query.status) filter.status = { $in: String(query.status).split(',') };
+  if (query.q) {
+    const q = String(query.q).trim();
+    filter.$or = [{ customerName: new RegExp(escapeRegex(q), 'i') }];
+    if (mongoose.isValidObjectId(q)) filter.$or.push({ _id: q });
+    // Also match the shopper's email
+    const byEmail = await User.find({ email: new RegExp(escapeRegex(q), 'i') }).select('_id').limit(50).lean();
+    if (byEmail.length) filter.$or.push({ userId: { $in: byEmail.map((u) => u._id) } });
+  }
+  return filter;
+};
+exports.buildOrderFilter = buildOrderFilter;
+
 // Admin: all orders (paged when ?page= is given; filter by ?status= and ?q=)
 exports.getAllOrders = async (req, res) => {
   try {
-    const filter = {};
-    if (req.query.status) filter.status = { $in: String(req.query.status).split(',') };
-    if (req.query.q) {
-      const q = String(req.query.q).trim();
-      filter.$or = [{ customerName: new RegExp(escapeRegex(q), 'i') }];
-      if (mongoose.isValidObjectId(q)) filter.$or.push({ _id: q });
-    }
+    const filter = await buildOrderFilter(req.query);
     const query = () => Order.find(filter).sort({ orderDate: -1 }).populate('userId', 'fullName email');
     const paging = parsePaging(req.query, { defaultLimit: 10 });
     if (!paging) return res.json(await query());
@@ -169,17 +180,40 @@ exports.getOrderById = async (req, res) => {
     const order = await Order.findById(req.params.id).populate('userId', 'fullName email');
     if (!order) return res.status(404).json({ message: 'Order not found' });
     if (!(await canViewOrder(req, order))) return res.status(403).json({ message: 'You can only view your own orders' });
-    res.json(order);
+    res.json(await attachSlugs(order));
   } catch (error) {
     sendError(res, error, 'Error fetching order');
   }
 };
 
 // Logged-in shopper's orders
+/** Order lines remember the product slug; older orders get it from the live product so links stay clean */
+async function attachSlugs(orders) {
+  const list = Array.isArray(orders) ? orders : [orders];
+  const missing = new Set();
+  for (const order of list) for (const line of order.products) if (!line.slug) missing.add(String(line.productId));
+  const slugs = missing.size
+    ? new Map((await Product.find({ _id: { $in: [...missing] } }).select('slug').lean()).map((p) => [String(p._id), p.slug]))
+    : new Map();
+  const plain = list.map((order) => {
+    const obj = order.toObject();
+    for (const line of obj.products) line.slug = line.slug || slugs.get(String(line.productId));
+    return obj;
+  });
+  return Array.isArray(orders) ? plain : plain[0];
+}
+
+// Plain array by default; { items, total, page, limit } when ?page / ?limit is sent
 exports.getMyOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ userId: req.user._id }).sort({ orderDate: -1 });
-    res.json(orders);
+    const filter = { userId: req.user._id };
+    const paging = parsePaging(req.query, { defaultLimit: 10 });
+    if (!paging) return res.json(await attachSlugs(await Order.find(filter).sort({ orderDate: -1 })));
+    const [orders, total] = await Promise.all([
+      Order.find(filter).sort({ orderDate: -1 }).skip(paging.skip).limit(paging.limit),
+      Order.countDocuments(filter),
+    ]);
+    res.json({ items: await attachSlugs(orders), total, page: paging.page, limit: paging.limit });
   } catch (error) {
     sendError(res, error, 'Error fetching your orders');
   }
@@ -272,6 +306,7 @@ exports.createOrder = async (req, res) => {
             {
               productId: product._id,
               productName: product.name,
+              slug: product.slug,
               storeName: product.brand,
               size: item.size || undefined,
               quantity: item.quantity,

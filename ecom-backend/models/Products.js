@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { slugify, uniqueSlug } = require('../utils/slug');
 
 const stockSchema = new mongoose.Schema(
   { XS: Number, S: Number, M: Number, L: Number, XL: Number, XXL: Number },
@@ -7,6 +8,8 @@ const stockSchema = new mongoose.Schema(
 
 const productSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
+  // URL slug (name + colour); set once on creation and then left alone so links keep working
+  slug: { type: String, unique: true, sparse: true, index: true },
   category: { type: String, required: true },
   price: { type: Number, required: true, min: 0 },
   inventoryStatus: { type: String, enum: ['INSTOCK', 'LOWSTOCK', 'OUTOFSTOCK'], default: 'INSTOCK' },
@@ -25,6 +28,11 @@ const productSchema = new mongoose.Schema({
   ratingCount: { type: Number, default: 0 },
 });
 
+
+productSchema.pre('save', async function setSlug() {
+  if (this.slug) return;
+  this.slug = await uniqueSlug(this.constructor, slugify(this.name, this.color), this._id);
+});
 
 // Colour variants are looked up by name + category
 productSchema.index({ name: 1, category: 1 });

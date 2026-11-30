@@ -45,6 +45,8 @@ const OrderSchema = new mongoose.Schema({
     {
       productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
       productName: { type: String, required: true },
+      // Product URL slug (older orders get it filled in when read, see attachSlugs)
+      slug: { type: String },
       storeName: { type: String, required: true },
       size: { type: String },
       quantity: { type: Number, required: true },

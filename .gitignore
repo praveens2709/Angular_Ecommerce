@@ -17,3 +17,6 @@ ecom-backend/uploads/*
 
 # e2e run artefacts
 e2e/screenshots/
+
+# The Next.js app lives in its own repository (praveens2709/dopeshope-next)
+ecom-next/

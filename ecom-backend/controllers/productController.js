@@ -2,9 +2,11 @@ const mongoose = require('mongoose');
 const Product = require('../models/Products');
 const Review = require('../models/Review');
 const Order = require('../models/Order');
+const BackInStock = require('../models/BackInStock');
+const emails = require('../utils/emails');
 const { parsePaging } = require('../utils/pagination');
 const { searchProducts, invalidateSearchIndex } = require('../utils/search');
-const { normalizeStock, deriveInventoryStatus, calculateDiscountAndMRP } = require('../utils/catalog');
+const { normalizeStock, deriveInventoryStatus, calculateDiscountAndMRP, SIZES, isStockTracked } = require('../utils/catalog');
 
 const SORTS = {
   price_asc: { price: 1, _id: 1 },
@@ -25,6 +27,8 @@ const priceClauses = (value) =>
       return { price: Number.isFinite(max) ? { $gte: min, $lte: max } : { $gte: min } };
     });
 
+const FILTER_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+
 /** Mongo filter for a list query; `matches` are the search hits (id -> relevance) when searching */
 const buildFilter = (query, matches) => {
   const filter = {};
@@ -32,7 +36,22 @@ const buildFilter = (query, matches) => {
   if (matches) and.push({ _id: { $in: [...matches.keys()] } });
   if (query.category) filter.category = { $in: String(query.category).split(',').filter(Boolean) };
   if (query.price) and.push({ $or: priceClauses(query.price) });
+  // Storefront size/colour filters: ?sizes=M,L&colors=Olive,Black
+  if (query.colors) {
+    const colors = String(query.colors).split(',').map((c) => c.trim()).filter(Boolean).slice(0, 20);
+    if (colors.length) filter.color = { $in: colors.map((c) => new RegExp(`^${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')) };
+  }
+  if (query.sizes) {
+    const sizes = String(query.sizes).split(',').map((x) => x.trim().toUpperCase()).filter((x) => FILTER_SIZES.includes(x));
+    // Untracked products have no per-size stock, so they match any size
+    if (sizes.length) and.push({ $or: [{ stock: { $exists: false } }, ...sizes.map((x) => ({ [`stock.${x}`]: { $gt: 0 } }))] });
+  }
   if (query.inStock === 'true') filter.inventoryStatus = { $ne: 'OUTOFSTOCK' };
+  // Admin stock filter: ?inventoryStatus=LOWSTOCK,OUTOFSTOCK
+  if (query.inventoryStatus) {
+    const wanted = String(query.inventoryStatus).split(',').filter((s) => ['INSTOCK', 'LOWSTOCK', 'OUTOFSTOCK'].includes(s));
+    if (wanted.length) filter.inventoryStatus = { $in: wanted };
+  }
   if (and.length) filter.$and = and;
   return filter;
 };
@@ -90,11 +109,33 @@ exports.getAllProducts = async (req, res) => {
   }
 };
 
-// Get product by ID
+// Colours and sizes on offer, for the storefront's filter panel
+exports.getFacets = async (req, res) => {
+  try {
+    const colors = (await Product.distinct('color', { color: { $nin: [null, ''] } })).sort((a, b) => a.localeCompare(b));
+    res.json({ colors, sizes: FILTER_SIZES });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Slugs and dates for every product, for the storefront's sitemap and static generation
+exports.getSitemapEntries = async (req, res) => {
+  try {
+    const products = await Product.find({ slug: { $exists: true } }).select('slug _id').sort({ _id: 1 }).lean();
+    res.json(products.map((p) => ({ slug: p.slug, updatedAt: p._id.getTimestamp() })));
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Get product by ID, or by slug (the storefront uses slugs in its URLs)
 exports.getProductById = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Product not found' });
-    const product = await Product.findById(req.params.id);
+    const key = req.params.id;
+    const product = mongoose.isObjectIdOrHexString(key)
+      ? await Product.findById(key)
+      : await Product.findOne({ slug: String(key).toLowerCase() });
     if (!product) return res.status(404).json({ message: 'Product not found' });
     res.json(product);
   } catch (error) {
@@ -105,8 +146,8 @@ exports.getProductById = async (req, res) => {
 // Colour variants: same name + category
 exports.getVariants = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Product not found' });
-    const product = await Product.findById(req.params.id);
+    const key = req.params.id;
+    const product = mongoose.isObjectIdOrHexString(key) ? await Product.findById(key) : await Product.findOne({ slug: String(key).toLowerCase() });
     if (!product) return res.status(404).json({ message: 'Product not found' });
     res.json(await Product.find({ name: product.name, category: product.category }).sort({ _id: 1 }));
   } catch (error) {
@@ -142,9 +183,61 @@ exports.updateProduct = async (req, res) => {
       { new: true, runValidators: true }
     );
     invalidateSearchIndex();
+    notifyRestocked(existing, updatedProduct).catch((e) => console.error('Back-in-stock notify failed:', e.message));
     res.json(updatedProduct);
   } catch (error) {
     res.status(400).json({ message: error.message });
+  }
+};
+
+// ---------- Back in stock ----------
+
+/** Sizes (or '' for hand-managed products) that were sold out before this update and are available now */
+const restockedKeys = (before, after) => {
+  if (isStockTracked(before) && isStockTracked(after)) {
+    return SIZES.filter((s) => !(Number(before.stock?.[s]) > 0) && Number(after.stock?.[s]) > 0);
+  }
+  return before.inventoryStatus === 'OUTOFSTOCK' && after.inventoryStatus !== 'OUTOFSTOCK' ? [''] : [];
+};
+
+async function notifyRestocked(before, after) {
+  const keys = restockedKeys(before, after);
+  if (!keys.length) return;
+  const waiting = await BackInStock.find({ productId: after._id, size: { $in: keys }, notifiedAt: null });
+  for (const w of waiting) {
+    await emails.backInStock(w.email, after, w.size);
+    w.notifiedAt = new Date();
+    await w.save();
+  }
+}
+exports._notifyRestocked = notifyRestocked;
+
+// Email me when this (sold-out) size is back
+exports.notifyMe = async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Please enter a valid email' });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Product not found' });
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ message: 'Product not found' });
+
+    let size = '';
+    if (isStockTracked(product)) {
+      size = String(req.body.size || '').toUpperCase();
+      if (!SIZES.includes(size)) return res.status(400).json({ message: 'Please choose a size' });
+      if (Number(product.stock?.[size]) > 0) return res.status(409).json({ message: 'This size is in stock right now' });
+    } else if (product.inventoryStatus !== 'OUTOFSTOCK') {
+      return res.status(409).json({ message: 'This product is in stock right now' });
+    }
+
+    await BackInStock.findOneAndUpdate(
+      { productId: product._id, size, email },
+      { $set: { notifiedAt: null } },
+      { upsert: true, setDefaultsOnInsert: true }
+    );
+    res.status(201).json({ message: "We'll email you as soon as it's back." });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
   }
 };
 
@@ -196,6 +289,11 @@ exports.upsertReview = async (req, res) => {
       return res.status(404).json({ message: 'Product not found' });
     }
 
+    const images = (Array.isArray(req.body.images) ? req.body.images : [])
+      .map((u) => String(u))
+      .filter((u) => /^https?:\/\//i.test(u) && u.length < 500)
+      .slice(0, 3);
+
     const verifiedPurchase = !!(await Order.exists({
       userId: req.user._id,
       'products.productId': req.params.id,
@@ -204,7 +302,7 @@ exports.upsertReview = async (req, res) => {
 
     const review = await Review.findOneAndUpdate(
       { productId: req.params.id, userId: req.user._id },
-      { rating, comment, userName: req.user.fullName, verifiedPurchase },
+      { rating, comment, images, userName: req.user.fullName, verifiedPurchase },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
     await refreshRating(req.params.id);
