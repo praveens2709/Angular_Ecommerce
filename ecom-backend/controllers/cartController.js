@@ -34,7 +34,7 @@ exports.getCart = async (req, res) => {
       obj.image = product.image;
       obj.maxQuantity = availableFor(product, item.size);
       // Per-size stock lets the bag offer a size switch (only for products that track stock)
-      if (isStockTracked(product)) obj.stock = SIZES.reduce((m, s) => ({ ...m, [s]: Number(product.stock?.[s]) || 0 }), {});
+      if (isStockTracked(product)) obj.stock = SIZES.filter((s) => typeof product.stock?.[s] === 'number').reduce((m, s) => ({ ...m, [s]: Number(product.stock[s]) || 0 }), {});
       result.push(obj);
     }
     res.json(result);

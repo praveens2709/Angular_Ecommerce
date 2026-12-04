@@ -27,7 +27,7 @@ const priceClauses = (value) =>
       return { price: Number.isFinite(max) ? { $gte: min, $lte: max } : { $gte: min } };
     });
 
-const FILTER_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+const FILTER_SIZES = SIZES;
 
 /** Mongo filter for a list query; `matches` are the search hits (id -> relevance) when searching */
 const buildFilter = (query, matches) => {

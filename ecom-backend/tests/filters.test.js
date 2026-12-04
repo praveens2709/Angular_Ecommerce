@@ -21,5 +21,6 @@ test("size and colour filters, and the facets list", async () => {
 
   const facets = (await api().get("/api/products/facets")).body;
   expect(facets.colors).toEqual(["Black", "Olive"]);
-  expect(facets.sizes).toEqual(["XS", "S", "M", "L", "XL", "XXL"]);
+  expect(facets.sizes.slice(0, 6)).toEqual(["XS", "S", "M", "L", "XL", "XXL"]);
+  expect(facets.sizes).toEqual(expect.arrayContaining(["30", "4-5Y", "UK 8"]));
 });

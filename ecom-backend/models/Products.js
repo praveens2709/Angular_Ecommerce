@@ -1,10 +1,6 @@
 const mongoose = require('mongoose');
 const { slugify, uniqueSlug } = require('../utils/slug');
 
-const stockSchema = new mongoose.Schema(
-  { XS: Number, S: Number, M: Number, L: Number, XL: Number, XXL: Number },
-  { _id: false }
-);
 
 const productSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
@@ -19,7 +15,7 @@ const productSchema = new mongoose.Schema({
   images: { type: [String], default: [] },
   color: { type: String, trim: true },
   // Units per size; when absent the product is untracked and inventoryStatus is set by hand
-  stock: { type: stockSchema, default: undefined },
+  stock: { type: mongoose.Schema.Types.Mixed, default: undefined },
   brand: { type: String, required: true },
   seller: { type: String, required: true },
   discount: { type: Number, required: true },
