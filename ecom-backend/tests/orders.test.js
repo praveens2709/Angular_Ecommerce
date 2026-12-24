@@ -301,3 +301,17 @@ test("coupon rules: first order only, once per customer, usage limit, start date
   await api().patch(`/api/orders/${mine._id}/cancel`).set(auth(user.token));
   expect((await placeAs(user, address, "ONCE")).status).toBe(201);
 });
+
+test("no order can be placed while ordering is switched off", async () => {
+  const { product, order } = await setup();
+  process.env.ORDERING_DISABLED = "1";
+  try {
+    const res = await order([{ productId: product._id, size: "M", quantity: 1 }]);
+    expect(res.status).toBe(503);
+    expect(res.body.message).toMatch(/switched off/);
+    expect(await Order.countDocuments()).toBe(0);
+    expect((await Product.findById(product._id)).stock.M).toBe(5);
+  } finally {
+    delete process.env.ORDERING_DISABLED;
+  }
+});

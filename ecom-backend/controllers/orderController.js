@@ -223,6 +223,8 @@ exports.getMyOrders = async (req, res) => {
 exports.createOrder = async (req, res) => {
   const reserved = [];
   try {
+    // Set ORDERING_DISABLED=1 while the shop is only a test site and nothing can be delivered
+    if (process.env.ORDERING_DISABLED === "1") throw new OrderError(503, "Ordering is switched off for now. This is a test website and we are not delivering yet.");
     const items = normalizeItems(req.body.items);
     const paymentMethod = PAYMENT_METHODS.includes(req.body.paymentMethod) ? req.body.paymentMethod : 'COD';
 
