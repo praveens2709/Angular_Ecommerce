@@ -1,0 +1,18 @@
+[build]
+  publish = "netlify/public"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "nft"
+  external_node_modules = ["pdfkit"]
+
+[functions.api]
+  external_node_modules = ["pdfkit"]
+  # sharp is only used for local-disk uploads; Cloudinary is used here
+  included_files = ["!node_modules/sharp/**", "!node_modules/@img/**"]
+
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true

@@ -20,3 +20,6 @@ e2e/screenshots/
 
 # The Next.js app lives in its own repository (praveens2709/dopeshope-next)
 ecom-next/
+
+# Local Netlify folder
+.netlify

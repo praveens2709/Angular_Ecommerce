@@ -60,8 +60,11 @@ const sendWithBrevoApi = async (message) => {
 /** "someone@gmail.com" -> "so***@gmail.com", so logs don't hold full addresses */
 const maskEmail = (email) => String(email).replace(/^(.{2})[^@]*/, "$1***");
 
-/** Never throws: an email failure must not fail the request that triggered it */
-const sendMail = async ({ to, subject, html, text }) => {
+/** Sends still in flight, so a serverless host can wait for them before it freezes */
+const pending = new Set();
+const flush = () => Promise.all(pending);
+
+const deliver = async ({ to, subject, html, text }) => {
   const message = {
     from: process.env.MAIL_FROM || "DopeShope <no-reply@dopeshope.local>",
     to,
@@ -87,4 +90,11 @@ const sendMail = async ({ to, subject, html, text }) => {
   }
 };
 
-module.exports = { sendMail, outbox, devMode, parseFrom };
+/** Never throws: an email failure must not fail the request that triggered it */
+const sendMail = (message) => {
+  const sending = deliver(message).finally(() => pending.delete(sending));
+  pending.add(sending);
+  return sending;
+};
+
+module.exports = { sendMail, flush, outbox, devMode, parseFrom };

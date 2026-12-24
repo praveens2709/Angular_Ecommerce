@@ -2,7 +2,6 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
-const sharp = require('sharp');
 const cloudinary = require('cloudinary').v2;
 
 const UPLOAD_DIR = path.join(__dirname, '..', 'uploads');
@@ -43,6 +42,7 @@ const toCloudinary = (buffer) =>
 const toLocalDisk = async (buffer, req) => {
   await fs.mkdir(UPLOAD_DIR, { recursive: true });
   const name = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.webp`;
+  const sharp = require('sharp'); // loaded only here: hosts that use Cloudinary don't need its native binary
   await sharp(buffer)
     .rotate()
     .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: 'inside', withoutEnlargement: true })
